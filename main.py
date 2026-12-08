@@ -1,4 +1,5 @@
 import math
+import random
 import shutil
 import sys
 import time
@@ -8,13 +9,16 @@ SHADES = " .oO0@"          # dark -> bright
 CAM_DIST = 10.0            # how far the camera sits from the shape
 FOV = 2.5                  # bigger = shape fills more of the screen
 LIGHT = (0.0, 0.7, -0.7)   # direction toward the light (up and toward the camera)
+AMBIENT = 0.3              # base brightness so surfaces turned away from the light aren't black
 
 TILT = 0.3                 # how far the camera looks down on the scene (radians)
 SPIN_SPEED = 0.05          # how fast the scene turns each frame (radians)
 
-GOLDEN_ANGLE = math.pi * (3 - math.sqrt(5))    # about 137.5 degrees
+FLOWER = "rose"           # which flower to show: "rose" or "sunflower"
 
-# --- sunflower settings --- #
+GOLDEN_ANGLE = math.pi * (3 - math.sqrt(5))    # roughly 137.5 degrees
+
+# --- sunflower settings ---
 SEED_COUNT = 330           # seeds in the center
 CENTER_RADIUS = 1.3        # size of the seed disc
 DOME_HEIGHT = 0.25         # how much the seed disc bulges toward the camera
@@ -23,7 +27,13 @@ SEED_RINGS = [(0.0, 1), (0.8, 6), (1.4, 10)]   # (angle from center, points) per
 PETAL_STEPS_LENGTH = 30    # points along each petal
 PETAL_STEPS_WIDTH = 9      # points across each petal
 PETAL_CUP = 1.4            # how much the petal edges curl backward
-STEM_LENGTH = 2.6
+
+# --- rose settings ---
+ROSE_LAYERS = [3, 4, 5, 6, 7, 8]   # petals in each layer, innermost first
+ROSE_STEPS = 20            # points from the base of a petal to its rim
+
+# --- shared by every flower ---
+STEM_LENGTH = 3.5
 STEM_RADIUS = 0.09
 
 
@@ -46,7 +56,7 @@ def rotate(point, tilt, spin):
     return x, y, z
 
 
-# ---------------------------------------------------------------- sunflower
+# Sunflower # 
 
 def sunflower_seeds():
     """The seed disc: seeds placed in a golden-angle spiral, each a tiny bump."""
@@ -111,7 +121,9 @@ def petal_layer(count, start_angle, length, width, z_offset, droop, palette):
                             dy * r + ty * side,
                             z + PETAL_CUP * side * side)
                 z_across = 2 * PETAL_CUP * side
-                front = normalize((z_along * dx + z_across * tx, z_along * dy + z_across * ty, -1))
+                front = normalize((z_along * dx + z_across * tx,
+                                   z_along * dy + z_across * ty,
+                                   -1))
                 back = (-front[0], -front[1], -front[2])
                 points.append((position, front, color))
                 points.append((position, back, back_color))
@@ -132,16 +144,16 @@ def sunflower_back():
     return points
 
 
-def sunflower_stem():
-    """A green stem hanging down behind the flower."""
+def stem_points(z):
+    """A green stem hanging straight down at depth z (behind the flower head)."""
     points = []
     stem_green = rgb(0, 3, 0)
     steps = int(STEM_LENGTH / 0.04)
     for i in range(steps + 1):
-        y = -0.3 - (STEM_LENGTH + 0.9) * i / steps
+        y = -0.3 - STEM_LENGTH * i / steps
         for k in range(12):
             a = 2 * math.pi * k / 12
-            position = (STEM_RADIUS * math.cos(a), y, 0.25 + STEM_RADIUS * math.sin(a))
+            position = (STEM_RADIUS * math.cos(a), y, z + STEM_RADIUS * math.sin(a))
             points.append((position, (math.cos(a), 0, math.sin(a)), stem_green))
     return points
 
@@ -155,14 +167,101 @@ def sunflower_points(center=(0.0, 0.0, 0.0), scale=1.0):
     local += petal_layer(16, 0.0, 1.2, 0.28, 0.0, 0.15,
                          (rgb(5, 3, 0), rgb(5, 4, 0), rgb(5, 5, 0)))      # front layer
     local += sunflower_back()
-    local += sunflower_stem()
+    local += stem_points(0.25)
 
     cx, cy, cz = center
     return [((p[0] * scale + cx, p[1] * scale + cy, p[2] * scale + cz), n, c)
             for p, n, c in local]
 
 
-#  renderer
+# Rose #
+
+def rose_petals():
+    """Layers of curved petals. Inner layers curl shut into a bud, outer ones flare open."""
+    points = []
+    rng = random.Random(4)                              # same "random" rose every run
+    layers = len(ROSE_LAYERS)
+
+    for k, count in enumerate(ROSE_LAYERS):
+        f = k / (layers - 1)                            # 0 = innermost layer, 1 = outermost
+        radius = 0.35 + 0.95 * f                        # outer layers are wider
+        height = 1.0 - 0.5 * f                          # inner layers stand taller
+        closing = (1 - f) ** 1.5                        # how strongly the top curls inward
+        half_width = 1.5 * math.pi / count              # petals overlap their neighbors
+
+        for j in range(count):
+            phi = GOLDEN_ANGLE * k + 2 * math.pi * j / count + rng.uniform(-0.15, 0.15)
+            petal_height = height * rng.uniform(0.92, 1.08)
+            petal_half_width = half_width * rng.uniform(0.9, 1.1)
+            v_steps = max(6, int(radius * 1.3 * 2 * petal_half_width / 0.09))
+
+            for iu in range(ROSE_STEPS + 1):
+                s = iu / ROSE_STEPS                     # 0 at the base, 1 at the rim
+
+                # How far from the center the petal is at this height, and how fast that changes.
+                r = radius * (0.8 + 0.5 * s - 0.9 * closing * s * s) + 0.3 * f * s * s
+                dr = radius * (0.5 - 1.8 * closing * s) + 0.6 * f * s
+                h = petal_height * s
+
+                # Full width until 60% of the way up, then a rounded top.
+                outline = 1.0 if s < 0.6 else math.sqrt(max(0.0, 1 - ((s - 0.6) / 0.4) ** 2))
+
+                inside = (rgb(3, 0, 0), rgb(4, 0, 0), rgb(5, 0, 1), rgb(5, 1, 2))
+                outside = (rgb(2, 0, 0), rgb(3, 0, 0), rgb(4, 0, 1))
+                inside_color = inside[0 if s < 0.3 else 1 if s < 0.65 else 2 if s < 0.9 else 3]
+                outside_color = outside[0 if s < 0.3 else 1 if s < 0.65 else 2]
+
+                for iv in range(v_steps + 1):
+                    v = -1 + 2 * iv / v_steps           # -1 to +1 across the petal
+                    a = phi + v * outline * petal_half_width
+                    ca, sa = math.cos(a), math.sin(a)
+                    position = (r * ca, r * sa, -h)     # -h because the camera is at -z
+
+                    # The surface normal, plus a small sideways tilt so each petal has a ridge.
+                    ridge = 0.4 * v * outline
+                    inner = normalize((-petal_height * ca - ridge * sa,
+                                       -petal_height * sa + ridge * ca,
+                                       -dr))
+                    outer = (-inner[0], -inner[1], -inner[2])
+                    points.append((position, inner, inside_color))
+                    points.append((position, outer, outside_color))
+    return points
+
+
+def rose_calyx():
+    """The green cup of sepals under the flower, narrowing into the stem."""
+    points = []
+    green = rgb(1, 3, 0)
+    for iu in range(21):
+        s = iu / 20
+        r = 0.9 * (1 - s) ** 0.5 + 0.09 * s             # wide at the flower, thin at the stem
+        dr = -0.45 * (1 - s) ** -0.5 if s < 0.99 else -4.5
+        z = 0.05 + 0.5 * s
+        count = max(8, int(2 * math.pi * r / 0.07))
+        for k in range(count):
+            a = 2 * math.pi * k / count
+            ca, sa = math.cos(a), math.sin(a)
+            normal = normalize((0.5 * ca, 0.5 * sa, -dr))
+            points.append(((r * ca, r * sa, z), normal, green))
+    return points
+
+
+def rose_points(center=(0.0, 0.0, 0.0), scale=1.0):
+    """Build a whole rose once. center and scale let us place it later."""
+    local = []
+    local += rose_petals()
+    local += rose_calyx()
+    local += stem_points(0.55)
+
+    cx, cy, cz = center
+    return [((p[0] * scale + cx, p[1] * scale + cy, p[2] * scale + cz), n, c)
+            for p, n, c in local]
+
+
+FLOWERS = {"sunflower": sunflower_points, "rose": rose_points}
+
+
+# renderer #
 
 def render_frame(points, tilt, spin, width, height):
     """Draw one frame of any list of points and return it as a string."""
@@ -171,10 +270,10 @@ def render_frame(points, tilt, spin, width, height):
     depth = [[0.0] * width for _ in range(height)]     # stores 1/distance; bigger = closer
 
     for position, normal, color in points:
-        x, y, z = rotate(position, tilt, spin)
         nx, ny, nz = rotate(normal, tilt, spin)
         if nz > 0:
             continue                                   # faces away from the camera
+        x, y, z = rotate(position, tilt, spin)
 
         distance = z + CAM_DIST
         if distance <= 0.1:
@@ -192,8 +291,9 @@ def render_frame(points, tilt, spin, width, height):
             continue                                   # something closer is already here
         depth[sy][sx] = closeness
 
-        brightness = nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]
-        index = max(1, int(max(brightness, 0) * (len(SHADES) - 1)))
+        facing_light = nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]
+        brightness = AMBIENT + (1 - AMBIENT) * max(facing_light, 0)
+        index = max(1, min(len(SHADES) - 1, int(brightness * (len(SHADES) - 1))))
         chars[sy][sx] = SHADES[index]
         colors[sy][sx] = color
 
@@ -222,7 +322,7 @@ def to_string(chars, colors):
 def main():
     size = shutil.get_terminal_size()
     width, height = size.columns, size.lines - 1
-    points = sunflower_points(center=(0.0, 0.8, 0.0))     # built once, reused every frame
+    points = FLOWERS[FLOWER](center=(0.0, 0.8, 0.0))   # built once, reused every frame
     spin = 0.0
 
     sys.stdout.write("\033[2J\033[?25l")               # clear screen, hide cursor
