@@ -14,7 +14,7 @@ AMBIENT = 0.3              # base brightness so surfaces turned away from the li
 TILT = 0.3                 # how far the camera looks down on the scene (radians)
 SPIN_SPEED = 0.05          # how fast the scene turns each frame (radians)
 
-FLOWER = "rose"           # which flower to show: "rose" or "sunflower"
+FLOWER = "lavender"       # which flower to show: "rose", "sunflower" or "lavender"
 
 GOLDEN_ANGLE = math.pi * (3 - math.sqrt(5))    # roughly 137.5 degrees
 
@@ -31,6 +31,14 @@ PETAL_CUP = 1.4            # how much the petal edges curl backward
 # --- rose settings ---
 ROSE_LAYERS = [3, 4, 5, 6, 7, 8]   # petals in each layer, innermost first
 ROSE_STEPS = 20            # points from the base of a petal to its rim
+
+# --- lavender settings ---
+# One (lean_x, lean_z, length) per stalk. The lean makes each stalk bow outward as it rises.
+LAVENDER_STALKS = [(0.0, 0.0, 3.9), (1.1, 0.3, 3.5), (-1.0, 0.4, 3.6),
+                   (0.5, -0.9, 3.4), (-0.6, -0.8, 3.2), (1.5, -0.4, 2.9)]
+LAVENDER_WHORLS = 14       # rings of buds up each spike
+BUDS_PER_WHORL = 5
+LEAF_COUNT = 9             # thin leaves at the base of the clump
 
 # --- shared by every flower ---
 STEM_LENGTH = 3.5
@@ -258,7 +266,135 @@ def rose_points(center=(0.0, 0.0, 0.0), scale=1.0):
             for p, n, c in local]
 
 
-FLOWERS = {"sunflower": sunflower_points, "rose": rose_points}
+# Lavender #
+
+def cross(a, b):
+    """The vector perpendicular to both a and b."""
+    return (a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0])
+
+
+def stalk_position(base, lean_x, lean_z, length, t):
+    """Where a stalk is at height t (0 = base, 1 = tip), and which way it points."""
+    position = (base[0] + lean_x * t * t, base[1] + length * t, base[2] + lean_z * t * t)
+    tangent = normalize((2 * lean_x * t, length, 2 * lean_z * t))
+    return position, tangent
+
+
+def side_directions(tangent):
+    """Two directions that are perpendicular to the stalk and to each other."""
+    n1 = normalize(cross(tangent, (0.0, 0.0, 1.0)))
+    n2 = cross(tangent, n1)
+    return n1, n2
+
+
+def lavender_bud(center, axis, length, width, color):
+    """One tiny bud: a small egg shape (ellipsoid) pointing along axis."""
+    points = []
+    e1 = normalize(cross(axis, (0.0, 0.0, 1.0)) if abs(axis[2]) < 0.9 else cross(axis, (1.0, 0.0, 0.0)))
+    e2 = cross(axis, e1)
+    for theta, count in ((0.0, 1), (math.pi / 3, 6), (2 * math.pi / 3, 6), (math.pi, 1)):
+        for k in range(count):
+            phi = 2 * math.pi * k / count
+            st, ct = math.sin(theta), math.cos(theta)
+            cp, sp = math.cos(phi), math.sin(phi)
+            # Position on the egg, and the direction its surface faces there.
+            position = tuple(center[i] + axis[i] * length * ct + e1[i] * width * st * cp
+                             + e2[i] * width * st * sp for i in range(3))
+            normal = normalize(tuple(axis[i] * ct / length + e1[i] * st * cp / width
+                                     + e2[i] * st * sp / width for i in range(3)))
+            points.append((position, normal, color))
+    return points
+
+
+def lavender_stalk(base, lean_x, lean_z, length, rng):
+    """One stalk: a thin green stem with a spike of purple buds near the top."""
+    points = []
+    stem_green = rgb(1, 3, 1)
+    stem_radius = 0.06
+
+    # The stem, from the base all the way to the tip.
+    steps = int(length / 0.03)
+    for i in range(steps + 1):
+        center, tangent = stalk_position(base, lean_x, lean_z, length, i / steps)
+        n1, n2 = side_directions(tangent)
+        for k in range(8):
+            a = 2 * math.pi * k / 8
+            ring = tuple(n1[j] * math.cos(a) + n2[j] * math.sin(a) for j in range(3))
+            position = tuple(center[j] + stem_radius * ring[j] for j in range(3))
+            points.append((position, ring, stem_green))
+
+    # The spike: rings of buds, getting smaller and lighter toward the tip.
+    for w in range(LAVENDER_WHORLS):
+        u = w / (LAVENDER_WHORLS - 1)                   # 0 at the bottom of the spike, 1 at the tip
+        t = 0.5 + 0.5 * u * 0.96
+        center, tangent = stalk_position(base, lean_x, lean_z, length, t)
+        n1, n2 = side_directions(tangent)
+        spike_radius = 0.05 + 0.12 * math.sin(math.pi * min(1.0, u * 0.9 + 0.1))
+        size = 1 - 0.5 * u
+        colors = ((rgb(3, 1, 5), rgb(2, 0, 4)) if u < 0.4 else
+                  (rgb(4, 2, 5), rgb(3, 1, 5)) if u < 0.8 else
+                  (rgb(4, 3, 5), rgb(4, 2, 5)))
+
+        for b in range(BUDS_PER_WHORL):
+            a = 0.9 * w + 2 * math.pi * b / BUDS_PER_WHORL + rng.uniform(-0.2, 0.2)
+            out = tuple(n1[j] * math.cos(a) + n2[j] * math.sin(a) for j in range(3))
+            bud_center = tuple(center[j] + out[j] * spike_radius for j in range(3))
+            axis = normalize(tuple(0.6 * out[j] + 0.8 * tangent[j] for j in range(3)))
+            color = colors[0] if rng.random() < 0.65 else colors[1]
+            points += lavender_bud(bud_center, axis, 0.15 * size, 0.075 * size, color)
+
+    # One bud right at the tip.
+    tip, tangent = stalk_position(base, lean_x, lean_z, length, 1.0)
+    points += lavender_bud(tip, tangent, 0.12, 0.05, rgb(4, 3, 5))
+    return points
+
+
+def lavender_leaves(base_y, rng):
+    """Thin, curved leaves fanning out from the base of the clump."""
+    points = []
+    leaf_green = rgb(2, 3, 2)
+    for i in range(LEAF_COUNT):
+        psi = 2 * math.pi * i / LEAF_COUNT + rng.uniform(-0.2, 0.2)
+        dx, dz = math.cos(psi), math.sin(psi)           # direction the leaf points
+        ax, az = -dz, dx                                # direction across the leaf
+        reach = rng.uniform(0.9, 1.5)                   # how far it extends sideways
+        rise = rng.uniform(1.4, 2.0)                    # how far it extends upward
+        droop = rng.uniform(0.3, 0.6)
+
+        for iu in range(25):
+            u = iu / 24
+            half_width = 0.07 * math.sin(math.pi * u) ** 0.6
+            tangent = normalize((dx * reach, rise - 2 * droop * u, dz * reach))
+            normal = normalize(cross(tangent, (ax, 0.0, az)))
+            back = (-normal[0], -normal[1], -normal[2])
+            for iv in range(5):
+                v = -1 + 2 * iv / 4
+                position = (dx * reach * u + ax * v * half_width,
+                            base_y + rise * u - droop * u * u,
+                            dz * reach * u + az * v * half_width)
+                points.append((position, normal, leaf_green))
+                points.append((position, back, leaf_green))
+    return points
+
+
+def lavender_points(center=(0.0, 0.0, 0.0), scale=1.0):
+    """Build a small clump of lavender once. center and scale let us place it later."""
+    rng = random.Random(11)                             # same "random" lavender every run
+    base_y = -3.0
+    local = []
+    for lean_x, lean_z, length in LAVENDER_STALKS:
+        base = (rng.uniform(-0.15, 0.15), base_y, rng.uniform(-0.15, 0.15))
+        local += lavender_stalk(base, lean_x, lean_z, length, rng)
+    local += lavender_leaves(base_y, rng)
+
+    cx, cy, cz = center
+    return [((p[0] * scale + cx, p[1] * scale + cy, p[2] * scale + cz), n, c)
+            for p, n, c in local]
+
+
+FLOWERS = {"sunflower": sunflower_points, "rose": rose_points, "lavender": lavender_points}
 
 
 # renderer #
