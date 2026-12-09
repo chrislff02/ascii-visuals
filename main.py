@@ -43,6 +43,7 @@ LEAF_COUNT = 9             # thin leaves at the base of the clump
 # --- bouquet settings ---
 BOUQUET_TILT = -0.5        # the bouquet is seen from above (negative tilt), so heads facing up show
 BOUQUET_BASE = (0.0, -3.0, 0.0)    # the point where every stem comes together
+STEM_EXTRA = 1.3          # extra stem length added to every flower and lavender stalk
 THIN = 1.1                 # how many points small flowers keep (smaller flowers need fewer)
 PAPER_APEX_Y = -4.2        # bottom tip of the wrapping paper
 PAPER_RIM_Y = -1.8         # height of the paper's open top
@@ -423,8 +424,8 @@ def lavender_points(center=(0.0, 0.0, 0.0), scale=1.0):
 # Colors for the paper and ribbon (these need rgb(), so they live down here)
 PAPER = (rgb(5, 4, 3), rgb(5, 3, 3))     # paper outside colors, alternating in folds
 PAPER_INSIDE = rgb(4, 2, 2)
-RIBBON = rgb(0, 3, 4)
-RIBBON_DARK = rgb(0, 2, 3)
+RIBBON = rgb(5, 0, 0)
+RIBBON_DARK = rgb(3, 0, 0)
 
 
 def place(points, origin=(0.0, 0.0, 0.0), scale=1.0, axes=None, keep=1.0, rng=None):
@@ -488,7 +489,7 @@ def blob(center, radius, color):
     return points
 
 
-def stem_line(start, end, radius=0.06):
+def stem_line(start, end, radius=0.085):
     """A straight green stem between two points."""
     points = []
     green = rgb(0, 3, 0)
@@ -580,6 +581,11 @@ def bouquet_points(center=(0.0, 0.0, 0.0), scale=1.0):
     local = wrapping_paper() + ribbon_with_bow()
 
     for kind, lean, around, length, size, roll in BOUQUET_HEADS:
+        # A longer stem would normally fan the flowers out wider. Steepen the lean so each
+        # head stays above the same spot and only gets taller.
+        longer = length + STEM_EXTRA
+        lean = math.asin(math.sin(lean) * length / longer)
+        length = longer
         d = (math.sin(lean) * math.cos(around), math.cos(lean), math.sin(lean) * math.sin(around))
         head, stem_back = heads[kind]
         position = tuple(base[i] + d[i] * length for i in range(3))
@@ -589,7 +595,7 @@ def bouquet_points(center=(0.0, 0.0, 0.0), scale=1.0):
 
     for around, lean, length in BOUQUET_LAVENDER:
         start = (base[0] + rng.uniform(-0.1, 0.1), base[1], base[2] + rng.uniform(-0.1, 0.1))
-        local += lavender_stalk(start, lean * math.cos(around), lean * math.sin(around), length, rng)
+        local += lavender_stalk(start, lean * math.cos(around), lean * math.sin(around), length + STEM_EXTRA, rng)
 
     local += place(lavender_leaves(0.0, rng), base, 1.4)   # green filler around the rim
 
@@ -601,7 +607,7 @@ FLOWERS = {"sunflower": sunflower_points, "rose": rose_points,
 
 # For each thing: (camera tilt, how high to lift it so it sits in the middle of the screen)
 VIEWS = {"sunflower": (TILT, 0.8), "rose": (TILT, 0.8), "lavender": (TILT, 0.8),
-         "bouquet": (BOUQUET_TILT, 0.75)}
+         "bouquet": (BOUQUET_TILT, 0.0)}
 
 
 # renderer #
