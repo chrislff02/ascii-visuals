@@ -50,9 +50,9 @@ STAR_TWINKLE = 0.12        # how fast they twinkle
 STEM_EXTRA = 1.3          # extra stem length added to every flower and lavender stalk
 THIN = 1.1                 # how many points small flowers keep (smaller flowers need fewer)
 PAPER_APEX_Y = -4.2        # bottom tip of the wrapping paper
-PAPER_RIM_Y = -1.8         # height of the paper's open top
-PAPER_RIM_RADIUS = 1.2     # how wide the paper opens at the top
-BAND_Y = -2.65             # height of the ribbon around the paper
+PAPER_RIM_Y = -0.7         # height of the paper's open top
+PAPER_RIM_RADIUS = 1.6     # how wide the paper opens at the top
+BAND_Y = -2.45            # height of the ribbon around the paper
 
 # One flower head each: (kind, lean from vertical, direction around, stem length, size, roll)
 BOUQUET_HEADS = [
@@ -527,6 +527,21 @@ def wrapping_paper():
     return surface(fn, 220, 36, lambda u, v: PAPER[int(u * 18) % 2], PAPER_INSIDE)
 
 
+def inside_paper(points):
+    """Drop any points that would poke out through the side of the paper.
+    Below the paper's top edge, stems and leaves have to stay inside the cone."""
+    k = paper_slope()
+    kept = []
+    for point in points:
+        x, y, z = point[0]
+        a = math.atan2(z, x)
+        rim = PAPER_RIM_Y + 0.14 * math.sin(3 * a) + 0.08 * math.sin(5 * a + 1.0)
+        if y < rim and math.hypot(x, z) > k * (y - PAPER_APEX_Y) - 0.05:
+            continue
+        kept.append(point)
+    return kept
+
+
 def ribbon_with_bow():
     """A ribbon band around the paper, with a bow at the front (the side facing the camera)."""
     k = paper_slope()
@@ -592,13 +607,14 @@ def bouquet_points(center=(0.0, 0.0, 0.0), scale=1.0):
         position = tuple(base[i] + d[i] * length for i in range(3))
         keep = min(1.0, THIN * size * size)
         local += place(head, position, size, facing_axes(d, roll), keep, rng)
-        local += stem_line(tuple(position[i] - d[i] * stem_back * size for i in range(3)), base)
+        local += inside_paper(stem_line(tuple(position[i] - d[i] * stem_back * size for i in range(3)), base))
 
     for around, lean, length in BOUQUET_LAVENDER:
         start = (base[0] + rng.uniform(-0.1, 0.1), base[1], base[2] + rng.uniform(-0.1, 0.1))
-        local += lavender_stalk(start, lean * math.cos(around), lean * math.sin(around), length + STEM_EXTRA, rng)
+        local += inside_paper(lavender_stalk(start, lean * math.cos(around), lean * math.sin(around),
+                                             length + STEM_EXTRA, rng))
 
-    local += place(lavender_leaves(0.0, rng), base, 1.4)   # green filler around the rim
+    local += inside_paper(place(lavender_leaves(0.0, rng), base, 1.4))   # green filler around the rim
 
     return place(local, center, scale)
 
