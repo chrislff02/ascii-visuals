@@ -5,7 +5,7 @@ import sys
 import time
 
 FPS = 30
-SHADES = " .oO0@"          # dark -> bright
+SHADES = " .oO0@"          # dark to bright
 CAM_DIST = 10.0            # how far the camera sits from the shape
 FOV = 2.5                  # bigger = shape fills more of the screen
 LIGHT = (0.0, 0.7, -0.7)   # direction toward the light (up and toward the camera)
@@ -14,9 +14,9 @@ AMBIENT = 0.3              # base brightness so surfaces turned away from the li
 TILT = 0.3                 # how far the camera looks down on the scene (radians)
 SPIN_SPEED = 0.05          # how fast the scene turns each frame (radians)
 
-FLOWER = "bouquet"        # what to show: "bouquet", "rose", "sunflower" or "lavender"
+FLOWER = "bouquet"        # what to show: "bouquet"/"rose"/"sunflower"/"lavender"
 
-GOLDEN_ANGLE = math.pi * (3 - math.sqrt(5))    # roughly 137.5 degrees
+GOLDEN_ANGLE = math.pi * (3 - math.sqrt(5))    # Around 137.5 degrees
 
 # --- sunflower settings ---
 SEED_COUNT = 330           # seeds in the center
@@ -43,6 +43,10 @@ LEAF_COUNT = 9             # thin leaves at the base of the clump
 # --- bouquet settings ---
 BOUQUET_TILT = -0.5        # the bouquet is seen from above (negative tilt), so heads facing up show
 BOUQUET_BASE = (0.0, -3.0, 0.0)    # the point where every stem comes together
+BACKGROUND = True          # a night-sky backdrop with twinkling stars (False = plain terminal)
+BACKGROUND_STOPS = [(0, 0, 1), (0, 0, 1), (0, 0, 1)]   # sky colors, top to bottom (rgb levels 0-5)
+STAR_COUNT = 90            # how many stars
+STAR_TWINKLE = 0.12        # how fast they twinkle
 STEM_EXTRA = 1.3          # extra stem length added to every flower and lavender stalk
 THIN = 1.1                 # how many points small flowers keep (smaller flowers need fewer)
 PAPER_APEX_Y = -4.2        # bottom tip of the wrapping paper
@@ -72,7 +76,7 @@ STEM_RADIUS = 0.09
 
 
 def rgb(r, g, b):
-    """Make a 256-color code from red/green/blue levels, each 0 to 5."""
+    """256-color code from red/green/blue levels, each 0 to 5."""
     return 16 + 36 * r + 6 * g + b
 
 
@@ -110,7 +114,7 @@ def sunflower_seeds():
                 around = 2 * math.pi * k / count
                 offset = (math.sin(ring_angle) * math.cos(around),
                           math.sin(ring_angle) * math.sin(around),
-                          -math.cos(ring_angle))
+                         -math.cos(ring_angle))
                 position = (r * dx + SEED_SIZE * offset[0],
                             r * dy + SEED_SIZE * offset[1],
                             seed_z + SEED_SIZE * offset[2])
@@ -206,7 +210,6 @@ def sunflower_points(center=(0.0, 0.0, 0.0), scale=1.0):
 
 
 # Rose #
-
 def rose_petals():
     """Layers of curved petals. Inner layers curl shut into a bud, outer ones flare open."""
     points = []
@@ -292,7 +295,6 @@ def rose_points(center=(0.0, 0.0, 0.0), scale=1.0):
 
 
 # Lavender #
-
 def cross(a, b):
     """The vector perpendicular to both a and b."""
     return (a[1] * b[2] - a[2] * b[1],
@@ -420,7 +422,6 @@ def lavender_points(center=(0.0, 0.0, 0.0), scale=1.0):
 
 
 # Bouquet #
-
 # Colors for the paper and ribbon (these need rgb(), so they live down here)
 PAPER = (rgb(5, 4, 3), rgb(5, 3, 3))     # paper outside colors, alternating in folds
 PAPER_INSIDE = rgb(4, 2, 2)
@@ -610,9 +611,48 @@ VIEWS = {"sunflower": (TILT, 0.8), "rose": (TILT, 0.8), "lavender": (TILT, 0.8),
          "bouquet": (BOUQUET_TILT, 0.0)}
 
 
-# renderer #
+# Background #
+def background_colors(height):
+    """One background color per terminal row, fading smoothly through BACKGROUND_STOPS."""
+    colors = []
+    segments = len(BACKGROUND_STOPS) - 1
+    for row in range(height):
+        t = row / max(1, height - 1) * segments
+        i = min(int(t), segments - 1)
+        f = t - i
+        a, b = BACKGROUND_STOPS[i], BACKGROUND_STOPS[i + 1]
+        r, g, bl = (round(a[k] + (b[k] - a[k]) * f) for k in range(3))
+        colors.append(rgb(r, g, bl))
+    return colors
 
-def render_frame(points, tilt, spin, width, height):
+
+def make_stars(width, height, count):
+    """Pick fixed star positions once. Each star also gets its own twinkle timing."""
+    rng = random.Random(5)
+    return [(rng.randrange(width), rng.randrange(height), rng.uniform(0, 2 * math.pi))
+            for _ in range(count)]
+
+
+STAR_LOOKS = ((0.55, "*", rgb(5, 5, 5)),       # (twinkle level above this, character, color)
+              (0.10, "+", rgb(4, 4, 5)),
+              (-0.40, ".", rgb(3, 3, 4)))
+
+
+def draw_stars(chars, colors, stars, frame):
+    """Draw twinkling stars, only in empty cells so they stay behind the flowers."""
+    for x, y, phase in stars:
+        if chars[y][x] != " ":
+            continue
+        level = math.sin(frame * STAR_TWINKLE + phase)
+        for threshold, char, color in STAR_LOOKS:
+            if level > threshold:
+                chars[y][x] = char
+                colors[y][x] = color
+                break
+
+
+# renderer #
+def render_frame(points, tilt, spin, width, height, stars=None, backdrop=None, frame=0):
     """Draw one frame of any list of points and return it as a string."""
     chars = [[" "] * width for _ in range(height)]
     colors = [[0] * width for _ in range(height)]
@@ -654,14 +694,19 @@ def render_frame(points, tilt, spin, width, height):
         chars[sy][sx] = SHADES[index]
         colors[sy][sx] = color
 
-    return to_string(chars, colors)
+    if stars:
+        draw_stars(chars, colors, stars, frame)
+    return to_string(chars, colors, backdrop)
 
 
-def to_string(chars, colors):
-    """Turn the character and color grids into one printable string."""
+def to_string(chars, colors, backdrop=None):
+    """Turn the character and color grids into one printable string.
+    backdrop is an optional list with one background color per row."""
     lines = []
-    for char_row, color_row in zip(chars, colors):
+    for y, (char_row, color_row) in enumerate(zip(chars, colors)):
         parts = []
+        if backdrop:
+            parts.append(f"\033[48;5;{backdrop[y]}m")   # paint this whole row's background
         current = None
         for char, color in zip(char_row, color_row):
             if char == " ":
@@ -682,14 +727,19 @@ def main():
     tilt, lift = VIEWS[FLOWER]
     points = FLOWERS[FLOWER](center=(0.0, lift, 0.0))  # built once, reused every frame
     spin = 0.0
+    frame = 0
+    stars = make_stars(width, height, STAR_COUNT) if BACKGROUND else None
+    backdrop = background_colors(height) if BACKGROUND else None
 
     sys.stdout.write("\033[2J\033[?25l")               # clear screen, hide cursor
     try:
         while True:
             start = time.time()
-            sys.stdout.write("\033[H" + render_frame(points, tilt, spin, width, height))
+            sys.stdout.write("\033[H" + render_frame(points, tilt, spin, width, height,
+                                                                  stars, backdrop, frame))
             sys.stdout.flush()
             spin += SPIN_SPEED
+            frame += 1
             time.sleep(max(0, 1 / FPS - (time.time() - start)))
     except KeyboardInterrupt:
         pass
