@@ -47,6 +47,9 @@ BACKGROUND = True          # a night-sky backdrop with twinkling stars (False = 
 BACKGROUND_STOPS = [(0, 0, 1), (0, 0, 1), (0, 0, 1)]   # sky colors, top to bottom (rgb levels 0-5)
 STAR_COUNT = 90            # how many stars
 STAR_TWINKLE = 0.12        # how fast they twinkle
+SWAY = 0.08                # how far the bouquet nods back and forth (0 = no sway)
+SWAY_SPEED = 0.04          # how fast it nods
+PETAL_COUNT = 14           # drifting petals (0 = none)
 STEM_EXTRA = 1.3          # extra stem length added to every flower and lavender stalk
 THIN = 1.1                 # how many points small flowers keep (smaller flowers need fewer)
 PAPER_APEX_Y = -4.2        # bottom tip of the wrapping paper
@@ -667,8 +670,38 @@ def draw_stars(chars, colors, stars, frame):
                 break
 
 
+PETAL_COLORS = (rgb(5, 1, 2), rgb(5, 3, 4), rgb(5, 4, 1), rgb(3, 1, 5))   # rose, pink, sunflower, lavender
+
+
+def make_petals(width, height, count):
+    """Create petals at random spots. Each has a position, fall speed, sway timing and color."""
+    rng = random.Random(9)
+    return [[rng.uniform(0, width), rng.uniform(0, height),
+             rng.uniform(0.08, 0.22), rng.uniform(0, 2 * math.pi), rng.choice(PETAL_COLORS)]
+            for _ in range(count)]
+
+
+def move_petals(petals, width, height, frame):
+    """Let every petal fall a little, wobbling side to side. At the bottom it restarts at the top."""
+    for petal in petals:
+        petal[1] += petal[2]
+        petal[0] += math.sin(frame * 0.08 + petal[3]) * 0.4
+        if petal[1] >= height:
+            petal[1] = 0.0
+            petal[0] = random.uniform(0, width)
+
+
+def draw_petals(chars, colors, petals, width, height):
+    """Draw petals only in empty cells, so they pass behind the bouquet."""
+    for x, y, speed, phase, color in petals:
+        cx, cy = int(x) % width, int(y)
+        if 0 <= cy < height and chars[cy][cx] == " ":
+            chars[cy][cx] = "~" if int(y) % 2 else "*"
+            colors[cy][cx] = color
+
+
 # renderer #
-def render_frame(points, tilt, spin, width, height, stars=None, backdrop=None, frame=0):
+def render_frame(points, tilt, spin, width, height, stars=None, backdrop=None, frame=0, petals=None):
     """Draw one frame of any list of points and return it as a string."""
     chars = [[" "] * width for _ in range(height)]
     colors = [[0] * width for _ in range(height)]
@@ -712,6 +745,8 @@ def render_frame(points, tilt, spin, width, height, stars=None, backdrop=None, f
 
     if stars:
         draw_stars(chars, colors, stars, frame)
+    if petals:
+        draw_petals(chars, colors, petals, width, height)
     return to_string(chars, colors, backdrop)
 
 
@@ -746,13 +781,17 @@ def main():
     frame = 0
     stars = make_stars(width, height, STAR_COUNT) if BACKGROUND else None
     backdrop = background_colors(height) if BACKGROUND else None
+    petals = make_petals(width, height, PETAL_COUNT) if BACKGROUND else None
 
     sys.stdout.write("\033[2J\033[?25l")               # clear screen, hide cursor
     try:
         while True:
             start = time.time()
-            sys.stdout.write("\033[H" + render_frame(points, tilt, spin, width, height,
-                                                                  stars, backdrop, frame))
+            nod = tilt + SWAY * math.sin(frame * SWAY_SPEED)     # the gentle back-and-forth nod
+            if petals:
+                move_petals(petals, width, height, frame)
+            sys.stdout.write("\033[H" + render_frame(points, nod, spin, width, height,
+                                                                  stars, backdrop, frame, petals))
             sys.stdout.flush()
             spin += SPIN_SPEED
             frame += 1
